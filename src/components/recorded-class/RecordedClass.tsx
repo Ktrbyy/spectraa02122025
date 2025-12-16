@@ -1,18 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, PlayCircle, Clock, Filter } from 'lucide-react';
+import { ArrowLeft, PlayCircle, Filter } from 'lucide-react';
 import { useAuth } from '../../lib/auth-context';
 import { getServerUrl, getAuthHeaders } from '../../lib/supabase';
 import { motion } from 'motion/react';
+import { ChapterPlayer } from '../chapters/ChapterPlayer';
 
 interface RecordedClassType {
   id: string;
   title: string;
-  category: string;
-  subcategory: string;
-  videoUrl: string;
+  category?: string;
+  subcategory?: string;
+  videoUrl?: string;
   thumbnailUrl?: string;
-  duration: string;
-  description: string;
+  duration?: string;
+  overview?: string;
+  description?: string;
 }
 
 interface RecordedClassProps {
@@ -41,20 +43,23 @@ export const RecordedClass: React.FC<RecordedClassProps> = ({ onBack }) => {
 
   const fetchRecordedClasses = async () => {
     try {
-      const response = await fetch(getServerUrl('/recorded-classes'), {
+      const response = await fetch(getServerUrl('/chapters'), {
         headers: getAuthHeaders(accessToken || undefined),
       });
       const data = await response.json();
-      setClasses(data.classes || []);
-      setFilteredClasses(data.classes || []);
+      setClasses(data.chapters || []);
+      setFilteredClasses(data.chapters || []);
     } catch (error) {
-      console.error('Error fetching recorded classes:', error);
+      console.error('Error fetching chapters:', error);
     } finally {
       setLoading(false);
     }
   };
 
-  const categories = ['all', ...new Set(classes.map((c) => c.category))];
+  const categories = [
+    'all',
+    ...new Set(classes.map((c) => c.category).filter(Boolean) as string[]),
+  ];
 
   const handlePlayVideo = async (video: RecordedClassType) => {
     setSelectedVideo(video);
@@ -80,42 +85,7 @@ export const RecordedClass: React.FC<RecordedClassProps> = ({ onBack }) => {
   };
 
   if (selectedVideo) {
-    return (
-      <div className="min-h-screen bg-black">
-        <div className="max-w-7xl mx-auto">
-          <div className="bg-black text-white px-4 py-4">
-            <button
-              onClick={() => setSelectedVideo(null)}
-              className="flex items-center gap-2 text-white hover:text-gray-300"
-            >
-              <ArrowLeft className="w-5 h-5" />
-              Back to Classes
-            </button>
-          </div>
-
-          <div className="aspect-video bg-gray-900">
-            <iframe
-              src={selectedVideo.videoUrl}
-              className="w-full h-full"
-              allowFullScreen
-              title={selectedVideo.title}
-            />
-          </div>
-
-          <div className="bg-white px-4 py-6 md:px-8">
-            <div className="inline-block px-3 py-1 bg-purple-100 text-purple-700 rounded-full mb-3">
-              {selectedVideo.category}
-            </div>
-            <h1 className="text-gray-900 mb-2">{selectedVideo.title}</h1>
-            <p className="text-gray-600 mb-4">{selectedVideo.description}</p>
-            <div className="flex items-center gap-2 text-gray-500">
-              <Clock className="w-4 h-4" />
-              <span>{selectedVideo.duration}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+    return <ChapterPlayer chapterId={selectedVideo.id} onBack={() => setSelectedVideo(null)} />;
   }
 
   return (
@@ -171,7 +141,7 @@ export const RecordedClass: React.FC<RecordedClassProps> = ({ onBack }) => {
         ) : filteredClasses.length === 0 ? (
           <div className="text-center py-12">
             <PlayCircle className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-            <p className="text-gray-600">No recorded classes found</p>
+            <p className="text-gray-600">No chapters found</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -195,17 +165,21 @@ export const RecordedClass: React.FC<RecordedClassProps> = ({ onBack }) => {
                   <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                     <PlayCircle className="w-16 h-16 text-white" />
                   </div>
-                  <div className="absolute bottom-2 right-2 bg-black/80 text-white px-2 py-1 rounded text-sm">
-                    {video.duration}
-                  </div>
+                  {video.duration ? (
+                    <div className="absolute bottom-2 right-2 bg-black/80 text-white px-2 py-1 rounded text-sm">
+                      {video.duration}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="p-6">
-                  <div className="inline-block px-3 py-1 bg-purple-100 text-purple-700 rounded-full mb-3">
-                    {video.category}
-                  </div>
+                  {video.category ? (
+                    <div className="inline-block px-3 py-1 bg-purple-100 text-purple-700 rounded-full mb-3">
+                      {video.category}
+                    </div>
+                  ) : null}
                   <h3 className="text-gray-900 mb-2 line-clamp-2">{video.title}</h3>
-                  <p className="text-gray-600 line-clamp-2">{video.description}</p>
+                  <p className="text-gray-600 line-clamp-2">{video.overview || video.description}</p>
                 </div>
               </motion.div>
             ))}

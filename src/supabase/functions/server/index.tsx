@@ -214,6 +214,352 @@ app.post('/make-server-856894cd/recorded-classes', async (c) => {
   }
 });
 
+// ============ CHAPTER ROUTES ============
+
+type ChatMsg = { role: 'system' | 'user' | 'assistant'; content: string };
+
+const mapRecordedClassToChapter = (cls: any) => {
+  return {
+    id: cls.id,
+    title: cls.title,
+    category: cls.category,
+    subcategory: cls.subcategory,
+    videoUrl: cls.videoUrl,
+    thumbnailUrl: cls.thumbnailUrl,
+    duration: cls.duration,
+    overview: cls.overview ?? cls.description,
+    teacherNotes: cls.teacherNotes ?? cls.description,
+    summary: cls.summary ?? cls.description,
+    createdAt: cls.createdAt,
+  };
+};
+
+const getChapterById = async (chapterId: string) => {
+  const chapter = await kv.get(`chapter:${chapterId}`);
+  if (chapter) return chapter;
+
+  const recorded = await kv.get(`recorded-class:${chapterId}`);
+  if (recorded) return mapRecordedClassToChapter(recorded);
+
+  return null;
+};
+
+const callChatCompletion = async (messages: ChatMsg[]) => {
+  const groqKey = Deno.env.get('GROQ_API_KEY');
+  const openaiKey = Deno.env.get('OPENAI_API_KEY');
+
+  const body = {
+    model: Deno.env.get('AI_MODEL') || (groqKey ? 'llama3-8b-8192' : 'gpt-4o-mini'),
+    messages,
+    temperature: 0.2,
+  };
+
+  if (groqKey) {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${groqKey}`,
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || 'Groq request failed');
+    }
+
+    const json = await res.json();
+    return json?.choices?.[0]?.message?.content as string | undefined;
+  }
+
+  if (openaiKey) {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${openaiKey}`,
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || 'OpenAI request failed');
+    }
+
+    const json = await res.json();
+    return json?.choices?.[0]?.message?.content as string | undefined;
+  }
+
+  return undefined;
+};
+
+app.get('/make-server-856894cd/chapters', async (c) => {
+  try {
+    const recorded = await kv.getByPrefix('recorded-class:');
+    const chapters = recorded.map(mapRecordedClassToChapter);
+    return c.json({ chapters });
+  } catch (error) {
+    console.log('Error fetching chapters:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.get('/make-server-856894cd/chapters/:id', async (c) => {
+  try {
+    const chapterId = c.req.param('id');
+    const chapter = await getChapterById(chapterId);
+
+    if (!chapter) return c.json({ error: 'Chapter not found' }, 404);
+
+    return c.json({ chapter });
+  } catch (error) {
+    console.log('Error fetching chapter:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.get('/make-server-856894cd/student-notes', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const chapterId = c.req.query('chapterId');
+    if (!chapterId) return c.json({ error: 'chapterId is required' }, 400);
+
+    const notes = await kv.get(`student-notes:${user.id}:${chapterId}`);
+    return c.json({ notes: notes ?? { userId: user.id, chapterId, text: '' } });
+  } catch (error) {
+    console.log('Error fetching student notes:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.put('/make-server-856894cd/student-notes', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const { chapterId, text } = await c.req.json();
+    if (!chapterId) return c.json({ error: 'chapterId is required' }, 400);
+
+    const notes = {
+      userId: user.id,
+      chapterId,
+      text: text ?? '',
+      updatedAt: new Date().toISOString(),
+    };
+
+    await kv.set(`student-notes:${user.id}:${chapterId}`, notes);
+
+    return c.json({ notes, success: true });
+  } catch (error) {
+    console.log('Error saving student notes:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.get('/make-server-856894cd/chapters/:id/progress', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const chapterId = c.req.param('id');
+    const existing = await kv.get(`chapter-progress:${user.id}:${chapterId}`);
+
+    const progress = existing ?? {
+      userId: user.id,
+      chapterId,
+      completed: false,
+    };
+
+    return c.json({ progress });
+  } catch (error) {
+    console.log('Error fetching progress:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/chapters/:id/progress', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const chapterId = c.req.param('id');
+    const { completed } = await c.req.json();
+
+    const progress = {
+      userId: user.id,
+      chapterId,
+      completed: Boolean(completed),
+      completedAt: completed ? new Date().toISOString() : undefined,
+    };
+
+    await kv.set(`chapter-progress:${user.id}:${chapterId}`, progress);
+    return c.json({ progress, success: true });
+  } catch (error) {
+    console.log('Error saving progress:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/chapters/:id/time', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const chapterId = c.req.param('id');
+    const { seconds } = await c.req.json();
+
+    const key = `chapter-time:${user.id}:${chapterId}`;
+    const existing = await kv.get(key);
+    const prev = Number(existing?.seconds ?? 0);
+
+    const next = {
+      userId: user.id,
+      chapterId,
+      seconds: prev + Math.max(0, Number(seconds ?? 0)),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await kv.set(key, next);
+
+    return c.json({ time: next, success: true });
+  } catch (error) {
+    console.log('Error saving time:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/doubts', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const { question, history } = await c.req.json();
+
+    const limitedHistory = (Array.isArray(history) ? history : []).slice(-10);
+
+    const system =
+      'You are the Gravity AI Tutor. Help the student understand concepts step-by-step. Keep answers focused, clear, and aligned to school-level learning.';
+
+    const messages: ChatMsg[] = [
+      { role: 'system', content: system },
+      ...limitedHistory
+        .filter((m: any) => m?.role === 'user' || m?.role === 'assistant')
+        .map((m: any) => ({ role: m.role, content: String(m.content ?? '') })),
+      { role: 'user', content: String(question ?? '') },
+    ];
+
+    const answer = await callChatCompletion(messages);
+
+    const safeAnswer =
+      answer ||
+      'AI tutor is not configured yet for this environment. Please contact support or try again later.';
+
+    await kv.set(`doubt-log:${user.id}:general:${Date.now()}`, {
+      userId: user.id,
+      chapterId: null,
+      question: String(question ?? ''),
+      answer: safeAnswer,
+      createdAt: new Date().toISOString(),
+    });
+
+    return c.json({ answer: safeAnswer, success: true });
+  } catch (error) {
+    console.log('Error answering doubt:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/chapters/:id/doubts', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const chapterId = c.req.param('id');
+    const chapter = await getChapterById(chapterId);
+
+    if (!chapter) return c.json({ error: 'Chapter not found' }, 404);
+
+    const { question, history } = await c.req.json();
+
+    const context = String(
+      chapter.summary ?? chapter.teacherNotes ?? chapter.overview ?? ''
+    ).slice(0, 6000);
+
+    const limitedHistory = (Array.isArray(history) ? history : []).slice(-10);
+
+    const system = `You are the Gravity AI Tutor (a friendly teacher). Use the provided chapter context to answer the student's question.
+
+Chapter title: ${chapter.title}
+
+Chapter context:
+${context}
+
+Rules:
+- Explain step-by-step.
+- Keep it concise.
+- If the question is outside the context, answer generally but say it is outside the current chapter.`;
+
+    const messages: ChatMsg[] = [
+      { role: 'system', content: system },
+      ...limitedHistory
+        .filter((m: any) => m?.role === 'user' || m?.role === 'assistant')
+        .map((m: any) => ({ role: m.role, content: String(m.content ?? '') })),
+      { role: 'user', content: String(question ?? '') },
+    ];
+
+    const answer = await callChatCompletion(messages);
+
+    const safeAnswer =
+      answer ||
+      'AI tutor is not configured yet for this environment. Please contact support or try again later.';
+
+    await kv.set(`doubt-log:${user.id}:${chapterId}:${Date.now()}`, {
+      userId: user.id,
+      chapterId,
+      question: String(question ?? ''),
+      answer: safeAnswer,
+      createdAt: new Date().toISOString(),
+    });
+
+    return c.json({ answer: safeAnswer, success: true });
+  } catch (error) {
+    console.log('Error answering chapter doubt:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
 // ============ STUDY MATERIALS ROUTES ============
 
 app.get('/make-server-856894cd/study-materials', async (c) => {
