@@ -65,3 +65,66 @@ export const demoUpdate = {
   imageUrl: "",
   type: "announcement",
 };
+
+export const demoChapters = [
+  {
+    module: "Python Basics",
+    order: 1,
+    title: "Introduction to Python Programming",
+    youtubeId: "dQw4w9WgXcQ",
+    coverArt: "",
+    estimatedDuration: 15,
+    teacherNotes: {
+      content: "This chapter introduces students to the Python programming language, covering basic syntax, variables, and data types. Emphasize the importance of understanding variable naming conventions and type systems.",
+      aiPrompt: "Generate an engaging interactive exercise for beginners learning Python variables and data types",
+      updatedAt: new Date().toISOString(),
+    },
+    brandedAssets: {
+      logo: "",
+      colors: {
+        primary: "#6366F1",
+        secondary: "#EC4899",
+      },
+    },
+  },
+  {
+    module: "Python Basics",
+    order: 2,
+    title: "Control Flow: If, Else, and Loops",
+    youtubeId: "W5V8B4vXRfE",
+    coverArt: "",
+    estimatedDuration: 20,
+    teacherNotes: {
+      content: "This chapter covers conditional statements (if, elif, else) and loops (for, while). Focus on helping students understand decision-making in code and iteration patterns.",
+      aiPrompt: "Create practical examples demonstrating control flow in real-world applications",
+      updatedAt: new Date().toISOString(),
+    },
+    brandedAssets: {
+      logo: "",
+      colors: {
+        primary: "#6366F1",
+        secondary: "#EC4899",
+      },
+    },
+  },
+  {
+    module: "Python Basics",
+    order: 3,
+    title: "Functions and Modular Programming",
+    youtubeId: "FFE8qR9kYj0",
+    coverArt: "",
+    estimatedDuration: 18,
+    teacherNotes: {
+      content: "This chapter teaches function definition, parameters, return values, and the principles of modular programming. Help students understand how functions promote code reusability and clarity.",
+      aiPrompt: "Design function-based coding challenges that encourage modular thinking",
+      updatedAt: new Date().toISOString(),
+    },
+    brandedAssets: {
+      logo: "",
+      colors: {
+        primary: "#6366F1",
+        secondary: "#EC4899",
+      },
+    },
+  },
+];
