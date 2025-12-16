@@ -8,4 +8,7 @@
   Run `npm i` to install the dependencies.
 
   Run `npm run dev` to start the development server.
-  
+
+  ## Deployment & Publishing
+
+  For instructions on how to package and publish this application to mobile app stores, please see [Publishing Guide](docs/publishing.md).

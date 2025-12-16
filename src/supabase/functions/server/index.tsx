@@ -73,6 +73,74 @@ app.get('/make-server-856894cd/user/:id', async (c) => {
   }
 });
 
+// Helper for hashing PIN
+async function hashPin(pin: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(pin);
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+app.put('/make-server-856894cd/user/:id/pin', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const userId = c.req.param('id');
+    if (user.id !== userId) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+
+    const { pin } = await c.req.json();
+    if (!pin || pin.length !== 4) {
+       return c.json({ error: 'Invalid PIN' }, 400);
+    }
+
+    const hashedPin = await hashPin(pin);
+    const existingUser = await kv.get(`user:${userId}`);
+    
+    if (!existingUser) {
+      return c.json({ error: 'User not found' }, 404);
+    }
+
+    const updatedUser = { ...existingUser, pin: hashedPin };
+    await kv.set(`user:${userId}`, updatedUser);
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error updating PIN:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/upload-url', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const { path } = await c.req.json();
+    // Create signed upload URL
+    const { data, error } = await supabase.storage.from('profile-photos').createSignedUploadUrl(path);
+
+    if (error) {
+      return c.json({ error: error.message }, 400);
+    }
+
+    return c.json({ ...data, success: true });
+  } catch (error) {
+    console.log('Error creating upload URL:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
 app.put('/make-server-856894cd/user/:id', async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -528,6 +596,133 @@ app.put('/make-server-856894cd/users/:id/approve', async (c) => {
     return c.json({ user: updatedUser, success: true });
   } catch (error) {
     console.log('Error approving user:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+// ============ DOUBT ROUTES ============
+
+app.post('/make-server-856894cd/doubts', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const { question, context } = await c.req.json();
+    
+    const doubtId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    const doubt = {
+      id: doubtId,
+      userId: user.id,
+      question,
+      context, // e.g., which chapter
+      createdAt: new Date().toISOString(),
+    };
+
+    await kv.set(`doubt:${doubtId}`, doubt);
+
+    return c.json({ doubt, success: true });
+  } catch (error) {
+    console.log('Error creating doubt:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+// ============ SAVED NOTES ROUTES ============
+
+app.post('/make-server-856894cd/notes/save', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const { noteId } = await c.req.json();
+    
+    // Check if already saved?
+    const key = `saved-note:${user.id}:${noteId}`;
+    const savedNote = {
+      userId: user.id,
+      noteId,
+      savedAt: new Date().toISOString(),
+    };
+
+    await kv.set(key, savedNote);
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.log('Error saving note:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.get('/make-server-856894cd/notes/saved/:userId', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const userId = c.req.param('userId');
+    const savedNotes = await kv.getByPrefix(`saved-note:${userId}:`);
+    
+    return c.json({ savedNotes });
+  } catch (error) {
+    console.log('Error fetching saved notes:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+// ============ PERFORMANCE ROUTE ============
+
+app.get('/make-server-856894cd/performance', async (c) => {
+  try {
+    const allUsers = await kv.getByPrefix('user:');
+    const allHistory = await kv.getByPrefix('watch-history:');
+    const allAttempts = await kv.getByPrefix('quiz-attempt:');
+    const allDoubts = await kv.getByPrefix('doubt:');
+    const allSavedNotes = await kv.getByPrefix('saved-note:');
+
+    const leaderboard = allUsers.map(user => {
+        // Calculate metrics
+        const userHistory = allHistory.filter(h => h.userId === user.id);
+        const userAttempts = allAttempts.filter(a => a.userId === user.id);
+        const userDoubts = allDoubts.filter(d => d.userId === user.id);
+        const userNotes = allSavedNotes.filter(n => n.userId === user.id);
+
+        const chaptersCompleted = userHistory.filter(h => h.progress >= 0.9).length;
+        const timeSpent = userHistory.reduce((acc, h) => acc + ((h.duration || 0) * (h.progress || 0)), 0) / 60; // minutes
+        const quizScore = userAttempts.reduce((acc, a) => acc + ((a.score || 0) / (a.totalQuestions || 1) * 10), 0); // Normalized score
+        
+        // Weighted score formula
+        const score = (chaptersCompleted * 10) + (userDoubts.length * 5) + (userNotes.length * 2) + (timeSpent * 0.1) + quizScore;
+
+        return {
+            id: user.id,
+            name: user.name,
+            avatarUrl: user.avatarUrl,
+            stats: {
+                chaptersCompleted,
+                doubtsAsked: userDoubts.length,
+                notesSaved: userNotes.length,
+                timeSpent: Math.round(timeSpent),
+                score: Math.round(score)
+            }
+        };
+    }).sort((a, b) => b.stats.score - a.stats.score);
+
+    const top10 = leaderboard.slice(0, 10);
+    
+    return c.json({ leaderboard: top10, totalUsers: leaderboard.length });
+  } catch (error) {
+    console.log('Error fetching performance:', error);
     return c.json({ error: String(error) }, 500);
   }
 });
