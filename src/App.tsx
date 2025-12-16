@@ -6,6 +6,7 @@ import { AdminLogin } from './components/auth/AdminLogin';
 import { LandingPage } from './components/landing/LandingPage';
 import { WhatsAppButton } from './components/shared/WhatsAppButton';
 import { Dashboard } from './components/dashboard/Dashboard';
+import { ChapterPlayer } from './components/dashboard/ChapterPlayer';
 import { LiveClass } from './components/live-class/LiveClass';
 import { RecordedClass } from './components/recorded-class/RecordedClass';
 import { StudyNotes } from './components/study-notes/StudyNotes';
@@ -20,6 +21,7 @@ const AppContent: React.FC = () => {
   const { user, loading, signOut } = useAuth();
   const [authMode, setAuthMode] = useState<'landing' | 'login' | 'signup' | 'admin-login'>('landing');
   const [currentPage, setCurrentPage] = useState<string>('dashboard');
+  const [currentChapterId, setCurrentChapterId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
   if (loading) {
@@ -122,10 +124,29 @@ const AppContent: React.FC = () => {
     );
   }
 
+  const handleNavigate = (page: string, chapterId?: string) => {
+    if (chapterId) {
+      setCurrentChapterId(chapterId);
+    }
+    setCurrentPage(page);
+  };
+
   const renderPage = () => {
     switch (currentPage) {
       case 'dashboard':
-        return <Dashboard onNavigate={setCurrentPage} />;
+        return <Dashboard onNavigate={handleNavigate} />;
+      case 'chapter-player':
+        return currentChapterId ? (
+          <ChapterPlayer
+            chapterId={currentChapterId}
+            onBack={() => {
+              setCurrentChapterId(null);
+              setCurrentPage('dashboard');
+            }}
+          />
+        ) : (
+          <Dashboard onNavigate={handleNavigate} />
+        );
       case 'live-class':
         return <LiveClass onBack={() => setCurrentPage('dashboard')} />;
       case 'recorded-class':
@@ -143,7 +164,7 @@ const AppContent: React.FC = () => {
       case 'ask-doubt':
         return <AskDoubt onBack={() => setCurrentPage('dashboard')} />;
       default:
-        return <Dashboard onNavigate={setCurrentPage} />;
+        return <Dashboard onNavigate={handleNavigate} />;
     }
   };
 
