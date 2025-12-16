@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { UserPlus, Mail, Lock, Phone, User, BookOpen } from 'lucide-react';
+import { UserPlus, Phone, User, BookOpen, Lock, Mail } from 'lucide-react';
 import { getServerUrl, getAuthHeaders } from '../../lib/supabase';
 import { motion } from 'motion/react';
 
@@ -11,31 +11,66 @@ interface SignupProps {
 export const Signup: React.FC<SignupProps> = ({ onSwitchToLogin, onSignupSuccess }) => {
   const [formData, setFormData] = useState({
     name: '',
-    email: '',
     phone: '',
-    password: '',
-    confirmPassword: '',
     className: '',
+    parentEmail: '',
+    pin: '',
+    confirmPin: '',
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
+  const [pinVisible, setPinVisible] = useState(false);
+  const [confirmPinVisible, setConfirmPinVisible] = useState(false);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+    
+    // For phone field, only allow digits
+    if (name === 'phone') {
+      const cleanedValue = value.replace(/\D/g, '').slice(0, 10);
+      setFormData({ ...formData, [name]: cleanedValue });
+    } 
+    // For PIN fields, only allow digits and max 4
+    else if (name === 'pin' || name === 'confirmPin') {
+      const cleanedValue = value.replace(/\D/g, '').slice(0, 4);
+      setFormData({ ...formData, [name]: cleanedValue });
+    }
+    else {
+      setFormData({ ...formData, [name]: value });
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
-    if (formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match');
+    // Validate required fields
+    if (!formData.name || !formData.phone || !formData.className || !formData.pin) {
+      setError('Please fill in all required fields');
       return;
     }
 
-    if (formData.password.length < 6) {
-      setError('Password must be at least 6 characters');
+    // Validate phone
+    if (formData.phone.length < 10) {
+      setError('Phone number must be at least 10 digits');
+      return;
+    }
+
+    // Validate PIN
+    if (formData.pin.length !== 4) {
+      setError('PIN must be exactly 4 digits');
+      return;
+    }
+
+    if (formData.pin !== formData.confirmPin) {
+      setError('PINs do not match');
+      return;
+    }
+
+    // Validate PIN is numeric
+    if (!/^\d+$/.test(formData.pin)) {
+      setError('PIN must contain only digits');
       return;
     }
 
@@ -46,11 +81,11 @@ export const Signup: React.FC<SignupProps> = ({ onSwitchToLogin, onSignupSuccess
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
-          email: formData.email,
-          password: formData.password,
-          phone: formData.phone,
           name: formData.name,
+          phone: formData.phone,
           className: formData.className,
+          parentEmail: formData.parentEmail || null,
+          pin: formData.pin,
         }),
       });
 
@@ -124,7 +159,7 @@ export const Signup: React.FC<SignupProps> = ({ onSwitchToLogin, onSignupSuccess
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-gray-700 mb-2">Full Name</label>
+            <label className="block text-gray-700 mb-2">Full Name *</label>
             <div className="relative">
               <User className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
               <input
@@ -140,23 +175,7 @@ export const Signup: React.FC<SignupProps> = ({ onSwitchToLogin, onSignupSuccess
           </div>
 
           <div>
-            <label className="block text-gray-700 mb-2">Email</label>
-            <div className="relative">
-              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-              <input
-                type="email"
-                name="email"
-                value={formData.email}
-                onChange={handleChange}
-                className="w-full pl-11 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
-                placeholder="your@email.com"
-                required
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-gray-700 mb-2">Phone Number</label>
+            <label className="block text-gray-700 mb-2">Phone Number *</label>
             <div className="relative">
               <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
               <input
@@ -165,13 +184,15 @@ export const Signup: React.FC<SignupProps> = ({ onSwitchToLogin, onSignupSuccess
                 value={formData.phone}
                 onChange={handleChange}
                 className="w-full pl-11 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
-                placeholder="+1234567890"
+                placeholder="1234567890"
+                required
               />
             </div>
+            <p className="text-gray-500 text-xs mt-1">Enter 10-digit phone number</p>
           </div>
 
           <div>
-            <label className="block text-gray-700 mb-2">Class / Grade</label>
+            <label className="block text-gray-700 mb-2">Class / Grade *</label>
             <div className="relative">
               <BookOpen className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
               <input
@@ -187,34 +208,66 @@ export const Signup: React.FC<SignupProps> = ({ onSwitchToLogin, onSignupSuccess
           </div>
 
           <div>
-            <label className="block text-gray-700 mb-2">Password</label>
+            <label className="block text-gray-700 mb-2">Parent Email (Optional)</label>
             <div className="relative">
-              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
               <input
-                type="password"
-                name="password"
-                value={formData.password}
+                type="email"
+                name="parentEmail"
+                value={formData.parentEmail}
                 onChange={handleChange}
                 className="w-full pl-11 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
-                placeholder="••••••••"
-                required
+                placeholder="parent@email.com"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-gray-700 mb-2">Confirm Password</label>
+            <label className="block text-gray-700 mb-2">4-Digit PIN *</label>
             <div className="relative">
               <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
               <input
-                type="password"
-                name="confirmPassword"
-                value={formData.confirmPassword}
+                type={pinVisible ? 'text' : 'password'}
+                name="pin"
+                value={formData.pin}
                 onChange={handleChange}
-                className="w-full pl-11 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
-                placeholder="••••••••"
+                className="w-full pl-11 pr-12 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
+                placeholder="••••"
                 required
+                maxLength={4}
               />
+              <button
+                type="button"
+                onClick={() => setPinVisible(!pinVisible)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                {pinVisible ? '👁️' : '👁️‍🗨️'}
+              </button>
+            </div>
+            <p className="text-gray-500 text-xs mt-1">Enter exactly 4 digits</p>
+          </div>
+
+          <div>
+            <label className="block text-gray-700 mb-2">Confirm PIN *</label>
+            <div className="relative">
+              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+              <input
+                type={confirmPinVisible ? 'text' : 'password'}
+                name="confirmPin"
+                value={formData.confirmPin}
+                onChange={handleChange}
+                className="w-full pl-11 pr-12 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
+                placeholder="••••"
+                required
+                maxLength={4}
+              />
+              <button
+                type="button"
+                onClick={() => setConfirmPinVisible(!confirmPinVisible)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                {confirmPinVisible ? '👁️' : '👁️‍🗨️'}
+              </button>
             </div>
           </div>
 
@@ -232,7 +285,7 @@ export const Signup: React.FC<SignupProps> = ({ onSwitchToLogin, onSignupSuccess
             Already have an account?{' '}
             <button
               onClick={onSwitchToLogin}
-              className="text-purple-600 hover:text-purple-700"
+              className="text-purple-600 hover:text-purple-700 font-semibold"
             >
               Sign In
             </button>
