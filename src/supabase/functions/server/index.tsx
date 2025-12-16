@@ -480,6 +480,247 @@ app.post('/make-server-856894cd/updates', async (c) => {
   }
 });
 
+// ============ CHAPTER ROUTES ============
+
+app.get('/make-server-856894cd/chapters', async (c) => {
+  try {
+    const chapters = await kv.getByPrefix('chapter:');
+    const sortedChapters = chapters.sort((a, b) => {
+      if (a.module !== b.module) {
+        return a.module.localeCompare(b.module);
+      }
+      return a.order - b.order;
+    });
+    return c.json({ chapters: sortedChapters });
+  } catch (error) {
+    console.log('Error fetching chapters:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/chapters', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const { module, order, title, youtubeId, coverArt, teacherNotes, brandedAssets, estimatedDuration } = await c.req.json();
+    
+    const chapterId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    const chapter = {
+      id: chapterId,
+      module,
+      order,
+      title,
+      youtubeId,
+      coverArt,
+      estimatedDuration,
+      teacherNotes,
+      brandedAssets,
+      createdBy: user.id,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await kv.set(`chapter:${chapterId}`, chapter);
+
+    return c.json({ chapter, success: true });
+  } catch (error) {
+    console.log('Error creating chapter:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.get('/make-server-856894cd/chapters/:id', async (c) => {
+  try {
+    const chapterId = c.req.param('id');
+    const chapter = await kv.get(`chapter:${chapterId}`);
+    
+    if (!chapter) {
+      return c.json({ error: 'Chapter not found' }, 404);
+    }
+
+    return c.json({ chapter });
+  } catch (error) {
+    console.log('Error fetching chapter:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/chapters/:id/progress', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const chapterId = c.req.param('id');
+    const { completionPercentage, isComplete } = await c.req.json();
+    
+    const progressKey = `chapter-progress:${user.id}:${chapterId}`;
+    let progress = await kv.get(progressKey);
+    
+    if (!progress) {
+      progress = {
+        id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+        userId: user.id,
+        chapterId,
+        completionPercentage: 0,
+        isComplete: false,
+        timeSpentSeconds: 0,
+        startedAt: new Date().toISOString(),
+        lastAccessedAt: new Date().toISOString(),
+      };
+    }
+
+    progress.completionPercentage = completionPercentage;
+    progress.isComplete = isComplete;
+    progress.lastAccessedAt = new Date().toISOString();
+    
+    if (isComplete && !progress.completedAt) {
+      progress.completedAt = new Date().toISOString();
+    }
+
+    await kv.set(progressKey, progress);
+
+    return c.json({ progress, success: true });
+  } catch (error) {
+    console.log('Error updating chapter progress:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/chapters/:id/time', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const chapterId = c.req.param('id');
+    const { secondsSpent } = await c.req.json();
+    
+    const progressKey = `chapter-progress:${user.id}:${chapterId}`;
+    let progress = await kv.get(progressKey);
+    
+    if (!progress) {
+      progress = {
+        id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+        userId: user.id,
+        chapterId,
+        completionPercentage: 0,
+        isComplete: false,
+        timeSpentSeconds: 0,
+        startedAt: new Date().toISOString(),
+        lastAccessedAt: new Date().toISOString(),
+      };
+    }
+
+    progress.timeSpentSeconds += secondsSpent;
+    progress.lastAccessedAt = new Date().toISOString();
+
+    await kv.set(progressKey, progress);
+
+    return c.json({ progress, success: true });
+  } catch (error) {
+    console.log('Error updating chapter time:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.get('/make-server-856894cd/chapters/:id/student-notes', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const chapterId = c.req.param('id');
+    const notes = await kv.getByPrefix(`student-notes:${user.id}:${chapterId}:`);
+    
+    const sortedNotes = notes.sort((a, b) => 
+      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    );
+
+    return c.json({ notes: sortedNotes });
+  } catch (error) {
+    console.log('Error fetching student notes:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/chapters/:id/student-notes', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const chapterId = c.req.param('id');
+    const { content } = await c.req.json();
+    
+    const noteId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    const note = {
+      id: noteId,
+      userId: user.id,
+      chapterId,
+      content,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const notesKey = `student-notes:${user.id}:${chapterId}:${noteId}`;
+    await kv.set(notesKey, note);
+
+    return c.json({ note, success: true });
+  } catch (error) {
+    console.log('Error creating student note:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/chapters/:id/doubts', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const chapterId = c.req.param('id');
+    const { question } = await c.req.json();
+    
+    const doubtId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    const doubt = {
+      id: doubtId,
+      userId: user.id,
+      chapterId,
+      question,
+      createdAt: new Date().toISOString(),
+      responses: [],
+    };
+
+    await kv.set(`doubt:${doubtId}`, doubt);
+
+    return c.json({ doubt, success: true });
+  } catch (error) {
+    console.log('Error creating doubt:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
 // ============ ADMIN ROUTES ============
 
 app.get('/make-server-856894cd/users', async (c) => {
