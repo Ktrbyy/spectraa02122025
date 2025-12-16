@@ -2,6 +2,7 @@ import { Hono } from 'npm:hono';
 import { cors } from 'npm:hono/cors';
 import { logger } from 'npm:hono/logger';
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import * as bcrypt from 'npm:bcryptjs';
 import * as kv from './kv_store.tsx';
 
 const app = new Hono();
@@ -14,19 +15,59 @@ const supabase = createClient(
   Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 );
 
+const PIN_PEPPER = Deno.env.get('PIN_PEPPER') ?? 'default-pepper-change-in-production';
+const PIN_LENGTH = 4;
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+const PIN_SUFFIX = '@pin';
+
+// Helper functions for PIN hashing
+const hashPin = async (pin: string): Promise<string> => {
+  const pepperedPin = pin + PIN_PEPPER;
+  return await bcrypt.hash(pepperedPin, 10);
+};
+
+const verifyPin = async (pin: string, hash: string): Promise<boolean> => {
+  const pepperedPin = pin + PIN_PEPPER;
+  return await bcrypt.compare(pepperedPin, hash);
+};
+
 // ============ AUTH ROUTES ============
 
 app.post('/make-server-856894cd/signup', async (c) => {
   try {
-    const { email, password, phone, name, className } = await c.req.json();
+    const { pin, phone, name, className, parentEmail, photo } = await c.req.json();
     
-    // Create auth user
+    // Validate PIN format
+    if (!pin || pin.length !== PIN_LENGTH || !/^\d+$/.test(pin)) {
+      return c.json({ error: `PIN must be exactly ${PIN_LENGTH} digits` }, 400);
+    }
+
+    if (!phone || !name || !className) {
+      return c.json({ error: 'Phone, name, and className are required' }, 400);
+    }
+
+    // Check if user with this phone already exists
+    const existingUsers = await kv.getByPrefix('user:phone:');
+    const phoneExists = existingUsers.some(u => u.phone === phone);
+    if (phoneExists) {
+      return c.json({ error: 'Phone number already registered' }, 400);
+    }
+
+    // Hash the PIN
+    const pinHash = await hashPin(pin);
+
+    // Generate a unique email for this phone number
+    const uniqueEmail = `student-${phone.replace(/[^0-9]/g, '')}-${Date.now()}@gravity.local`;
+    
+    // Create auth user with PIN-derived password
+    const pinPassword = `${pin}${PIN_SUFFIX}`;
     const { data: authData, error: authError } = await supabase.auth.admin.createUser({
-      email,
-      password,
+      email: uniqueEmail,
+      password: pinPassword,
       phone,
       user_metadata: { name },
-      email_confirm: true, // Auto-confirm since email server not configured
+      email_confirm: true,
     });
 
     if (authError) {
@@ -34,23 +75,95 @@ app.post('/make-server-856894cd/signup', async (c) => {
       return c.json({ error: authError.message }, 400);
     }
 
-    // Store user profile with approved: false (waiting for admin approval)
+    // Store user profile with PIN info
     const userProfile = {
       id: authData.user.id,
-      email,
+      email: uniqueEmail,
       phone,
       name,
       className,
+      parentEmail: parentEmail || null,
+      photo: photo || null,
       subscriptionStatus: 'active',
-      approved: false, // New field: student needs admin approval
+      approved: false,
+      pinHash,
+      pinUpdatedAt: new Date().toISOString(),
+      failedAttempts: 0,
+      lockedOutUntil: null,
       createdAt: new Date().toISOString(),
     };
 
     await kv.set(`user:${authData.user.id}`, userProfile);
+    await kv.set(`user:phone:${phone}`, { userId: authData.user.id });
 
     return c.json({ user: userProfile, success: true });
   } catch (error) {
     console.log('Error in signup route:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.post('/make-server-856894cd/pin-login', async (c) => {
+  try {
+    const { phone, pin } = await c.req.json();
+
+    if (!phone || !pin) {
+      return c.json({ error: 'Phone and PIN are required' }, 400);
+    }
+
+    // Look up user by phone
+    const phoneRecord = await kv.get(`user:phone:${phone}`);
+    if (!phoneRecord) {
+      return c.json({ error: 'User not found' }, 404);
+    }
+
+    const userId = phoneRecord.userId;
+    const user = await kv.get(`user:${userId}`);
+
+    if (!user) {
+      return c.json({ error: 'User not found' }, 404);
+    }
+
+    // Check if user is locked out
+    if (user.lockedOutUntil && new Date(user.lockedOutUntil).getTime() > Date.now()) {
+      return c.json({ error: 'Account is locked due to too many failed attempts. Try again later.' }, 429);
+    }
+
+    // Verify PIN
+    const pinValid = await verifyPin(pin, user.pinHash);
+
+    if (!pinValid) {
+      // Increment failed attempts
+      const updatedUser = {
+        ...user,
+        failedAttempts: (user.failedAttempts || 0) + 1,
+      };
+
+      // Lock account if max attempts reached
+      if (updatedUser.failedAttempts >= MAX_FAILED_ATTEMPTS) {
+        updatedUser.lockedOutUntil = new Date(Date.now() + LOCKOUT_DURATION_MS).toISOString();
+      }
+
+      await kv.set(`user:${userId}`, updatedUser);
+      return c.json({ error: 'Invalid PIN' }, 401);
+    }
+
+    // Reset failed attempts on successful login
+    const resetUser = {
+      ...user,
+      failedAttempts: 0,
+      lockedOutUntil: null,
+    };
+    await kv.set(`user:${userId}`, resetUser);
+
+    // Return the canonical email for this user
+    return c.json({ 
+      email: user.email,
+      userId: user.id,
+      success: true 
+    });
+  } catch (error) {
+    console.log('Error in pin-login route:', error);
     return c.json({ error: String(error) }, 500);
   }
 });
@@ -100,6 +213,69 @@ app.put('/make-server-856894cd/user/:id', async (c) => {
     return c.json({ user: updatedUser, success: true });
   } catch (error) {
     console.log('Error updating user:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+
+app.put('/make-server-856894cd/user/:id/pin', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    
+    if (!user?.id) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    const userId = c.req.param('id');
+    if (user.id !== userId) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+
+    const { oldPin, newPin } = await c.req.json();
+
+    if (!oldPin || !newPin) {
+      return c.json({ error: 'Old PIN and new PIN are required' }, 400);
+    }
+
+    if (newPin.length !== PIN_LENGTH || !/^\d+$/.test(newPin)) {
+      return c.json({ error: `PIN must be exactly ${PIN_LENGTH} digits` }, 400);
+    }
+
+    const existingUser = await kv.get(`user:${userId}`);
+    
+    if (!existingUser) {
+      return c.json({ error: 'User not found' }, 404);
+    }
+
+    // Verify old PIN
+    const oldPinValid = await verifyPin(oldPin, existingUser.pinHash);
+    if (!oldPinValid) {
+      return c.json({ error: 'Old PIN is incorrect' }, 401);
+    }
+
+    // Hash new PIN
+    const newPinHash = await hashPin(newPin);
+
+    // Update user with new PIN hash
+    const updatedUser = {
+      ...existingUser,
+      pinHash: newPinHash,
+      pinUpdatedAt: new Date().toISOString(),
+      failedAttempts: 0,
+      lockedOutUntil: null,
+    };
+
+    await kv.set(`user:${userId}`, updatedUser);
+
+    // Update Supabase auth user with new PIN-derived password
+    const newPinPassword = `${newPin}${PIN_SUFFIX}`;
+    await supabase.auth.admin.updateUserById(userId, {
+      password: newPinPassword,
+    });
+
+    return c.json({ success: true, message: 'PIN updated successfully' });
+  } catch (error) {
+    console.log('Error updating PIN:', error);
     return c.json({ error: String(error) }, 500);
   }
 });

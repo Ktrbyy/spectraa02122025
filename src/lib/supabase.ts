@@ -4,6 +4,8 @@ import { projectId, publicAnonKey } from '../utils/supabase/info';
 const supabaseUrl = `https://${projectId}.supabase.co`;
 const supabaseKey = publicAnonKey;
 
+export const PIN_SUFFIX = '@pin';
+
 export const supabase = createClient(supabaseUrl, supabaseKey);
 
 export const getServerUrl = (path: string) => {
